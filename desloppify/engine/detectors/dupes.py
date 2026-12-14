@@ -390,17 +390,33 @@ def _build_duplicate_entries(
 
     entries: list[DuplicateEntry] = []
     for cluster in clusters:
+        # Keep the representative pair stable: the issue ID depends on it.
+        weakest_match = 1.0
         best_similarity = 0.0
         best_kind = "near-duplicate"
         best_a = best_b = cluster[0]
         for left in cluster:
             for right, (similarity, kind) in pair_lookup.get(left, {}).items():
-                if right in cluster and similarity > best_similarity:
+                if right not in cluster:
+                    continue
+                weakest_match = min(weakest_match, similarity)
+                if similarity > best_similarity:
                     best_similarity = similarity
                     best_kind = kind
                     best_a, best_b = left, right
 
         fn_a, fn_b = functions[best_a], functions[best_b]
+        if best_kind == "exact":
+            # A normalized hash can hide control flow, and an exact pair can
+            # belong to a larger cluster with only approximate matches.
+            variant = next((i for i in cluster if functions[i].body != fn_a.body), None)
+            if variant is not None:
+                best_kind = "near-duplicate"
+                best_similarity = weakest_match
+                if weakest_match == 1.0:
+                    best_similarity = difflib.SequenceMatcher(
+                        None, fn_a.body.splitlines(), functions[variant].body.splitlines()
+                    ).ratio()
         members = [
             {
                 "file": functions[idx].file,

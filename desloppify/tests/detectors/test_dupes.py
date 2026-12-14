@@ -424,3 +424,27 @@ class TestDetectDuplicates:
         assert calls["count"] > 0
         assert len(entries) == 1
         assert cache["threshold"] == 0.95
+
+
+def test_mixed_cluster_does_not_inherit_exact_pair_confidence():
+    body = "\n".join(f"step_{i}()" for i in range(24))
+    functions = [
+        _make_fn("run", "a.py", body),
+        _make_fn("run", "b.py", body),
+        _make_fn("run", "c.py", body + "\nvalidate()"),
+    ]
+    entries, _ = detect_duplicates(functions)
+    assert len(entries) == 1
+    assert entries[0]["cluster_size"] == 3
+    assert entries[0]["kind"] == "near-duplicate"
+    assert entries[0]["similarity"] < 1
+    # The representative pair determines the persistent issue ID.
+    assert {entries[0]["fn_a"]["file"], entries[0]["fn_b"]["file"]} == {"a.py", "b.py"}
+
+
+def test_normalized_hash_does_not_prove_identical_control_flow():
+    first = _make_fn("run", "a.py", "if ok:\n    save()\n    notify()")
+    second = _make_fn("run", "b.py", "if ok:\n    save()\nnotify()")
+    entries, _ = detect_duplicates([first, second])
+    assert entries[0]["kind"] == "near-duplicate"
+    assert entries[0]["similarity"] < 1

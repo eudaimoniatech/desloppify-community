@@ -7,19 +7,10 @@ import re
 from pathlib import Path, PurePosixPath
 
 from desloppify.base.discovery.paths import get_project_root
+from desloppify.languages.python.extractors_shared import import_specs
 
 # Python: does the file contain any function definition?
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+", re.MULTILINE)
-
-# Import parsing helpers
-# Match both single-line and parenthesized multi-line imports:
-#   from megaplan.evaluation import build_evaluation
-#   from megaplan.evaluation import (build_evaluation, ...)
-#   import megaplan.evaluation
-PY_IMPORT_RE = re.compile(
-    r"^\s*(?:from\s+([\w.]+)\s+import\s+\(?\s*(\w+)|import\s+([\w.]+))",
-    re.MULTILINE,
-)
 
 ASSERT_PATTERNS = [
     re.compile(p)
@@ -260,19 +251,7 @@ def parse_test_import_specs(content: str) -> list[str]:
     ``from desloppify.engine._state import filtering``) resolve to
     the submodule file rather than just the package ``__init__.py``.
     """
-    specs: list[str] = []
-    for m in PY_IMPORT_RE.finditer(content):
-        if m.group(3):
-            # Plain ``import X.Y.Z``
-            specs.append(m.group(3))
-        elif m.group(1):
-            package = m.group(1)
-            imported_name = m.group(2)
-            specs.append(package)
-            if imported_name:
-                separator = "" if package.endswith(".") else "."
-                specs.append(f"{package}{separator}{imported_name}")
-    return specs
+    return import_specs(content)
 
 
 def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:

@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 from pathlib import Path
 
 from desloppify.base.discovery.paths import get_project_root
 from desloppify.base.discovery.source import find_py_files
+from desloppify.languages.python.extractors_shared import import_specs
 
-from .deps_resolution import resolve_absolute_import, try_resolve_path
+from .deps_resolution import (
+    resolve_absolute_import,
+    resolve_relative_import,
+    try_resolve_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +196,43 @@ def _lazy_export_targets(
     return targets
 
 
+def _loop_import_specs(
+    tree: ast.Module, module_bindings: set[str], function_bindings: set[str]
+) -> set[str]:
+    """Resolve literal plugin lists used by import_module("package." + name)."""
+    constants = {
+        stmt.targets[0].id: stmt.value
+        for stmt in tree.body
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+        and isinstance(stmt.targets[0], ast.Name)
+    }
+    specs: set[str] = set()
+    for loop in ast.walk(tree):
+        if not isinstance(loop, ast.For) or not isinstance(loop.target, ast.Name):
+            continue
+        values = constants.get(loop.iter.id) if isinstance(loop.iter, ast.Name) else loop.iter
+        if not isinstance(values, ast.Tuple | ast.List):
+            continue
+        for stmt in loop.body:
+            if not isinstance(stmt, ast.Expr):
+                break
+            for call in ast.walk(stmt.value):
+                if not isinstance(call, ast.Call) or not _is_import_module_call(
+                    call, module_bindings=module_bindings, function_bindings=function_bindings
+                ):
+                    continue
+                arg = call.args[0]
+                if not (
+                    isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Add)
+                    and isinstance(arg.right, ast.Name) and arg.right.id == loop.target.id
+                ):
+                    continue
+                prefix = _string_literal(arg.left)
+                if prefix and prefix.endswith(".") and not prefix.startswith("."):
+                    specs.update(prefix + name for item in values.elts if (name := _string_literal(item)))
+    return specs
+
+
 def _is_explicit_legacy_module_alias(node: ast.Call) -> bool:
     """Recognize physical ``install_legacy_module_alias(__name__, target)`` wrappers."""
 
@@ -208,11 +251,46 @@ def _is_explicit_legacy_module_alias(node: ast.Call) -> bool:
     )
 
 
+def _script_targets(path: Path) -> set[str]:
+    """Read operational scripts as consumers only, outside the scored graph."""
+    root = get_project_root()
+    folders = [path / "scripts"]
+    if path.parent == root:
+        folders.append(root / "scripts")
+    targets: set[str] = set()
+    for folder in folders:
+        for directory, dirs, files in os.walk(folder):
+            dirs[:] = [
+                d for d in dirs if not d.startswith(".")
+                and d not in {"venv", "tests", "test", "node_modules", "__pycache__"}
+            ]
+            for name in files:
+                if not name.endswith(".py") or name.startswith("test_") or name.endswith("_test.py"):
+                    continue
+                script = Path(directory) / name
+                if not script.resolve().is_relative_to(folder):
+                    continue
+                try:
+                    content = script.read_text(encoding="utf-8-sig")
+                except (OSError, UnicodeError):
+                    continue
+                for spec in import_specs(content):
+                    if spec.startswith("."):
+                        target = resolve_relative_import(spec, script.parent)
+                    elif try_resolve_path(script.parent / spec.partition(".")[0]):
+                        continue
+                    else:
+                        target = resolve_absolute_import(spec, path)
+                    if target and Path(target).is_relative_to(path):
+                        targets.add(target)
+    return targets
+
+
 def find_python_dynamic_imports(path: Path, extensions: list[str]) -> set[str]:
     """Find module files entered through dynamic imports or explicit alias wrappers."""
 
     del extensions
-    targets: set[str] = set()
+    targets = _script_targets(path.resolve())
     project_root = get_project_root()
     for filepath in find_py_files(path):
         py_file = project_root / filepath
@@ -226,6 +304,10 @@ def find_python_dynamic_imports(path: Path, extensions: list[str]) -> set[str]:
             )
             continue
         module_bindings, function_bindings = _import_module_bindings(tree)
+        if module_bindings or function_bindings:
+            for spec in _loop_import_specs(tree, module_bindings, function_bindings):
+                if resolved := resolve_absolute_import(spec, path):
+                    targets.add(resolved)
         for node in tree.body:
             if (
                 isinstance(node, ast.Expr)

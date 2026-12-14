@@ -877,3 +877,21 @@ class TestNextjsPackageRoots:
         assert not _is_nextjs_convention_entry("lib/instrumentation.ts")
         assert not _is_nextjs_convention_entry("components/app/page.tsx")
         assert not _is_nextjs_convention_entry("src/app/_private/page.tsx")
+
+
+def test_resolved_plugin_does_not_hide_unrelated_module_with_same_name(tmp_path):
+    plugin = tmp_path / "plugins" / "report.py"
+    other = tmp_path / "other" / "report.py"
+    for path in (plugin, other):
+        _write_file(path, lines=20)
+    (tmp_path / "loader.py").write_text(
+        "from importlib import import_module\n"
+        "for name in ('report',):\n"
+        "    import_module('plugins.' + name)\n"
+    )
+    graph = {str(path): _graph_entry(importer_count=0) for path in (plugin, other)}
+    entries, _ = detect_orphaned_files(
+        tmp_path, graph, [".py"],
+        options=OrphanedDetectionOptions(dynamic_import_finder=find_python_dynamic_imports),
+    )
+    assert [entry["file"] for entry in entries] == [str(other)]

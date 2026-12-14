@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 
 from desloppify.base.discovery.file_paths import rel
-
 from desloppify.base.discovery.source import read_file_text
 from desloppify.engine.policy.zones import EXCLUDED_ZONES, Zone
 
@@ -18,6 +17,33 @@ logger = logging.getLogger(__name__)
 def _is_dunder(name: str) -> bool:
     """True for __dunder__ names (legitimate cross-module access)."""
     return name.startswith("__") and name.endswith("__")
+
+
+def _exports_translation_alias(filepath: str) -> bool:
+    """Recognize gettext and local translation wrappers exported as _."""
+    content = read_file_text(filepath)
+    if not content:
+        return False
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return False
+    translators = {
+        alias.asname or alias.name
+        for node in tree.body if isinstance(node, ast.ImportFrom)
+        for alias in node.names if alias.name in {"gettext", "lazy_gettext"}
+    }
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and any(
+            isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+            and child.func.id in translators for child in ast.walk(node)
+        ):
+            translators.add(node.name)
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "_" for target in node.targets
+        ):
+            return isinstance(node.value, ast.Name) and node.value.id in translators
+    return "_" in translators
 
 
 def _module_of(filepath: str) -> str:
@@ -56,6 +82,7 @@ def detect_private_imports(
     del file_finder, path
     entries: list[dict] = []
     files_checked = 0
+    translation_modules: dict[str, bool] = {}
     project_files = set(dep_graph.keys()) if dep_graph else set()
 
     for filepath in dep_graph:
@@ -112,6 +139,12 @@ def detect_private_imports(
                             continue
                         if is_test and _is_conftest_import(filepath, target):
                             continue
+
+                        if name == "_":
+                            if target not in translation_modules:
+                                translation_modules[target] = _exports_translation_alias(target)
+                            if translation_modules[target]:
+                                continue
 
                         rfile = rel(filepath)
                         rtarget = rel(target)

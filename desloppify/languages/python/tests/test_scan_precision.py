@@ -102,3 +102,74 @@ def test_schema_optional_fields_and_misspellings(tmp_path):
     )
     entries, _ = detect_schema_drift(tmp_path)
     assert [entry["key"] for entry in entries] == ["coutn"]
+
+
+def test_translation_alias_is_not_a_private_helper(tmp_path):
+    from desloppify.languages.python.detectors.private_imports import (
+        detect_private_imports,
+    )
+
+    pkg = tmp_path / "common"
+    pkg.mkdir()
+    messages = pkg / "messages.py"
+    messages.write_text(
+        "from gettext import gettext\ndef translate(s): return gettext(s)\n"
+        "_ = translate\ndef _other(): pass\n"
+    )
+    other = pkg / "other.py"
+    other.write_text("_ = 123\n")
+    caller = tmp_path / "app.py"
+    caller.write_text("from common.messages import _, _other\nfrom common.other import _ as value\n")
+    graph = {str(caller): {"imports": {str(messages), str(other)}}, str(messages): {}, str(other): {}}
+    entries, _ = detect_private_imports(graph)
+    assert {(e["detail"]["source_module"], e["detail"]["symbol"]) for e in entries} == {
+        ("common.messages", "_other"), ("common.other", "_"),
+    }
+
+
+def test_all_test_imports_resolve_without_alias_or_string_matches():
+    from desloppify.languages.python.test_coverage import parse_test_import_specs
+
+    content = (
+        "import os, pkg.first as fake\n"
+        "def test_case():\n"
+        "    from pkg import (second as alt,\n        third,)\n"
+        "    from . import fourth as other\n"
+        '    text = """\nimport ghost\n"""\n'
+    )
+    assert set(parse_test_import_specs(content)) == {
+        "os", "pkg.first", "pkg", "pkg.second", "pkg.third", ".fourth",
+    }
+
+
+def test_script_imports_protect_only_the_resolved_module(tmp_path):
+    from desloppify.base.discovery.source import set_exclusions
+    from desloppify.base.runtime_state import make_runtime_context, runtime_scope
+    from desloppify.languages.python.detectors.deps import (
+        build_dep_graph,
+        find_python_dynamic_imports,
+    )
+
+    root = tmp_path / "backend"
+    for folder in ("core", "other", "scripts"):
+        (root / folder).mkdir(parents=True)
+    used = root / "core/report.py"
+    unused = root / "other/report.py"
+    for file in (used, unused):
+        file.write_text("def report(): return 1\n")
+    script = root / "scripts/publish.py"
+    script.write_text("from core import config, report as r\nr.report()\n")
+    # A directly executed script can import a sibling instead of the app module.
+    (root / "scripts/helper.py").write_text("value = 1")
+    (root / "helper.py").write_text("value = 2")
+    (root / "scripts/check.py").write_text("import helper")
+    runtime = make_runtime_context()
+    runtime.project_root = tmp_path
+    with runtime_scope(runtime):
+        set_exclusions(["backend/scripts"])
+        graph = build_dep_graph(root)
+        targets = find_python_dynamic_imports(root, [".py"])
+    assert str(used.resolve()) in targets
+    assert str(unused.resolve()) not in targets
+    assert str(script.resolve()) not in graph
+    assert str((root / "helper.py").resolve()) not in targets

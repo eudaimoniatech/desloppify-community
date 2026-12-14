@@ -17,6 +17,26 @@ def read_file(filepath: str) -> str | None:
         return None
 
 
+def import_specs(content: str) -> list[str]:
+    """Collect real import targets, including possible package submodules."""
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return []
+
+    specs: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            specs.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            package = "." * node.level + (node.module or "")
+            if node.module:
+                specs.append(package)
+            prefix = package + "." if node.module else package
+            specs.extend(prefix + alias.name for alias in node.names if alias.name != "*")
+    return specs
+
+
 def find_block_end(
     lines: list[str],
     start: int,

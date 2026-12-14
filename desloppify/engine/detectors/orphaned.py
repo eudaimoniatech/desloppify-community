@@ -244,8 +244,14 @@ def _is_dynamically_imported(
     stem = Path(filepath).stem
     name_no_ext = str(Path(r).with_suffix(""))
 
+    absolute_file = Path(resolve_path(filepath))
     for target in dynamic_targets:
         resolved = alias_resolver(target) if alias_resolver else target
+        # A resolved Python module identifies one file, even with native Windows separators.
+        if resolved.endswith(".py") and Path(resolved).is_absolute():
+            if Path(resolved) == absolute_file:
+                return True
+            continue
         resolved = resolved.lstrip("./")
         if resolved == name_no_ext or resolved == r:
             return True

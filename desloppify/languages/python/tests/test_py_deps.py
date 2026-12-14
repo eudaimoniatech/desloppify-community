@@ -568,3 +568,26 @@ class TestDotsOnlyImport:
                 main_key = k
         assert main_key is not None
         assert graph[main_key]["import_count"] >= 1
+
+
+def test_static_plugin_loops_only_mark_loaded_modules(tmp_path):
+    pkg = _make_pkg(tmp_path, {
+        "loader.py": textwrap.dedent("""
+            from importlib import import_module as load
+            PLUGINS = ("one", "two")
+            def register(app):
+                for name in PLUGINS:
+                    app.register(load("plugins." + name).bp)
+                for name in ("extra",):
+                    app.register(load("plugins." + name).bp)
+                for name in ("unused",):
+                    print("plugins." + name)
+        """),
+        "plugins/__init__.py": "",
+        "plugins/one.py": "",
+        "plugins/two.py": "",
+        "plugins/extra.py": "",
+        "plugins/unused.py": "",
+    })
+    targets = find_python_dynamic_imports(pkg, [".py"])
+    assert {Path(p).name for p in targets} == {"one.py", "two.py", "extra.py"}
