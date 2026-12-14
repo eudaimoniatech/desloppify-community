@@ -38,22 +38,15 @@ def mark_returned_or_passed(visitor, node: ast.expr, *, mutation_line: int | Non
     tracked = visitor._get_tracked(name)
     if tracked:
         tracked.returned_or_passed = True
+        tracked.escaped_at.append(node.lineno)
         if mutation_line is not None:
             tracked.possible_mutation_at = min(tracked.possible_mutation_at or mutation_line, mutation_line)
 
 
 def mark_assignment_escape(visitor, targets: list[ast.expr], value: ast.expr) -> None:
     """Mark tracked dict as escaped when assigned into container/attribute slots."""
-    name = _get_name(value)
-    if not name:
-        return
-    tracked = visitor._get_tracked(name)
-    if tracked is None:
-        return
-    for target in targets:
-        if isinstance(target, ast.Subscript | ast.Attribute):
-            tracked.returned_or_passed = True
-            return
+    if any(isinstance(target, ast.Subscript | ast.Attribute) for target in targets):
+        mark_returned_or_passed(visitor, value)
 
 
 def dict_source_provenance(
@@ -320,6 +313,8 @@ def analyze_scope_issues(
                 if visitor.statement_blocks.get(first) != visitor.statement_blocks.get(second):
                     continue
                 if tracked.possible_mutation_at is not None and first < tracked.possible_mutation_at <= second:
+                    continue
+                if any(first < line < second for line in tracked.escaped_at):
                     continue
                 has_read_between = any(first < read <= second for read in read_lines)
                 if not has_read_between:

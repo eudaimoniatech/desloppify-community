@@ -20,6 +20,7 @@ from desloppify.languages._framework.base.types import (
     DetectorPhase,
     LangConfig,
     LangSecurityResult,
+    LangValueSpec,
 )
 from desloppify.languages.python import test_coverage as py_test_coverage_hooks
 from desloppify.languages.python._helpers import _get_py_area, py_extract_functions
@@ -121,6 +122,11 @@ class PythonConfig(LangConfig):
             complexity_threshold=25,
             default_scan_profile="full",
             detect_markers=["pyproject.toml", "setup.py", "setup.cfg"],
+            runtime_option_specs={
+                "test_context": LangValueSpec(
+                    bool, False, "Read tests under the scan root for coverage even when excluded from scoring"
+                ),
+            },
             external_test_dirs=["tests", "test"],
             test_file_extensions=[".py"],
             review_module_patterns_fn=py_review_module_patterns,

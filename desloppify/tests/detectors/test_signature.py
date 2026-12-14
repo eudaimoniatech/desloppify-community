@@ -259,3 +259,11 @@ def test_variants_contain_correct_detail():
     assert a_variant["line"] == 10
     assert a_variant["params"] == ["data"]
     assert a_variant["param_count"] == 1
+
+
+def test_signature_scope_separates_unrelated_domains():
+    functions = [_fn("save", f"{domain}/api.py", [domain]) for domain in ("orders", "users", "assets")]
+    assert not detect_signature_variance(functions)[0]
+    functions.extend([_fn("save", "users/a.py", ["id"]), _fn("save", "users/b.py", ["id"])])
+    entries, _ = detect_signature_variance(functions)
+    assert len(entries) == 1 and entries[0]["file_count"] == 3

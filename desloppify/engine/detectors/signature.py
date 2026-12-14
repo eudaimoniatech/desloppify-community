@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from pathlib import Path
 
 from desloppify.engine.detectors.base import FunctionInfo
 
@@ -92,7 +93,7 @@ def detect_signature_variance(
     }
     """
     # Group by exact function name and select naming-pattern groups.
-    by_group: dict[tuple[str, str, str | None], list[FunctionInfo]] = defaultdict(list)
+    by_group: dict[tuple[str, str, str | None, str], list[FunctionInfo]] = defaultdict(list)
     for fn in functions:
         normalized_name = fn.name.lstrip("_")
         is_phase_pattern = normalized_name.startswith("phase_")
@@ -104,10 +105,12 @@ def detect_signature_variance(
             continue  # Skip test functions
         owner = getattr(fn, "owner", None)
         for key in _signature_group_keys(fn.name):
-            by_group[(key[0], key[1], owner)].append(fn)
+            file = getattr(fn, "file", "")
+            scope = str(Path(file).parent) if file.endswith(".py") and key[0] == "name" else ""
+            by_group[(key[0], key[1], owner, scope)].append(fn)
 
     entries = []
-    for (group_type, group_name, owner), fns in by_group.items():
+    for (group_type, group_name, owner, _scope), fns in by_group.items():
         # Need at least min_occurrences across different files
         distinct_files = set(getattr(f, "file", "") for f in fns)
         if len(distinct_files) < min_occurrences:

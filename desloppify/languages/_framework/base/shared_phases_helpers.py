@@ -154,6 +154,14 @@ def _find_external_test_files(
     project_root = get_project_root_fn()
     test_dirs = lang.external_test_dirs or ["tests", "test"]
     exts = tuple(lang.test_file_extensions or lang.extensions)
+    # Explicit context is independent of the production file finder.
+    if getattr(lang, "runtime_option", lambda *_: False)("test_context", False) is True:
+        for name in test_dirs:
+            folder = path_root / name
+            if folder.is_dir() and folder.resolve().is_relative_to(path_root):
+                for root, dirs, files in os.walk(folder):
+                    dirs[:] = [d for d in dirs if d not in {".venv", "venv", "node_modules", "__pycache__", ".git"}]
+                    extra.update(os.path.join(root, f) for f in files if f.endswith(exts))
     for test_dir in test_dirs:
         directory = project_root / test_dir
         if not directory.is_dir():

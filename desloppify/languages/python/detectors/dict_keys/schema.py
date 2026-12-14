@@ -105,6 +105,13 @@ def _collect_schema_literals(files: list[str]) -> list[dict]:
         tree = _parse_python_ast(source, filepath=filepath)
         if tree is None:
             continue
+        optional_keys = {
+            call.args[0].value
+            for call in ast.walk(tree)
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "get" and call.args
+            and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)
+        }
         parents = {
             child: parent
             for parent in ast.walk(tree)
@@ -122,6 +129,7 @@ def _collect_schema_literals(files: list[str]) -> list[dict]:
                     "file": filepath,
                     "line": node.lineno,
                     "keys": keyset,
+                    "optional_keys": optional_keys,
                     "comparison_scope": _literal_comparison_scope(node, parents),
                 }
             )
@@ -203,10 +211,13 @@ def _build_schema_drift_issues(clusters: list[list[dict]]) -> list[dict]:
         for member in cluster:
             outlier_keys = member["keys"] - consensus
             for outlier_key in outlier_keys:
-                close_match = _closest_consensus_key(outlier_key, consensus)
+                missing = consensus - member["keys"]
+                if not missing and outlier_key in member.get("optional_keys", ()):
+                    continue
+                close_match = _closest_consensus_key(outlier_key, missing)
                 present = key_freq[outlier_key]
-                tier = 2 if len(cluster) >= 5 else 3
-                confidence = "high" if len(cluster) >= 5 else "medium"
+                tier = 2 if close_match and len(cluster) >= 5 else 3
+                confidence = "medium" if close_match else "low"
                 suggestion = f' Did you mean "{close_match}"?' if close_match else ""
                 issues.append(
                     {
@@ -217,8 +228,8 @@ def _build_schema_drift_issues(clusters: list[list[dict]]) -> list[dict]:
                         "tier": tier,
                         "confidence": confidence,
                         "summary": (
-                            f"Schema drift: {len(cluster) - present}/{len(cluster)} dict literals use different "
-                            f'key, but {member["file"]}:{member["line"]} uses "{outlier_key}".{suggestion}'
+                            f'Schema drift: "{outlier_key}" occurs in {present}/{len(cluster)} similar '
+                            f'dict literals at {member["file"]}:{member["line"]}.{suggestion}'
                         ),
                         "detail": (
                             f'Cluster of {len(cluster)} similar dict literals. Key "{outlier_key}" appears in '

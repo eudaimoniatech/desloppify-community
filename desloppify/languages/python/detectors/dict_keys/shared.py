@@ -22,6 +22,7 @@ class TrackedDict:
     writes: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
     reads: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
     bulk_read: bool = False
+    escaped_at: list[int] = field(default_factory=list)
 
 
 _CONFIG_NAMES = {

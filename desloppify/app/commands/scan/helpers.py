@@ -32,7 +32,9 @@ def audit_excluded_dirs(
     candidate_dirs = [
         ex_dir
         for ex_dir in exclusions
-        if ex_dir not in DEFAULT_EXCLUSIONS and (project_root / ex_dir).is_dir()
+        if Path(ex_dir).name not in DEFAULT_EXCLUSIONS
+        and Path(ex_dir).name not in {"test", "tests", "__tests__"}
+        and (project_root / ex_dir).is_dir()
     ]
     if not candidate_dirs:
         return []

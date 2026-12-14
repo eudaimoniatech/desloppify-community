@@ -157,6 +157,10 @@ class DictKeyVisitor(ast.NodeVisitor):
 
         provenance = dict_source_provenance(self, value)
         if provenance is None:
+            tracked = self._current_scope().get(name)
+            if tracked is not None:
+                tracked.possible_mutation_at = min(tracked.possible_mutation_at or line, line)
+                tracked.escaped_at.append(line)
             return
         initial_keys, keyset_is_open = provenance
         block, _ = self.statement_blocks.get(line, (None, ""))

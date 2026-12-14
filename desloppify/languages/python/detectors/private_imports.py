@@ -148,18 +148,11 @@ def _resolve_import_target(
     if not source_imports:
         return []
 
-    parts = module_path.split(".")
-    candidates = []
-    for i in range(len(parts)):
-        candidates.append("/".join(parts[i:]))
-
-    matches = []
-    for imp_file in source_imports:
-        if project_files is not None and imp_file not in project_files:
-            continue
-        for frag in candidates:
-            if frag in imp_file:
-                matches.append(imp_file)
-                break
-
-    return matches
+    module = module_path.replace(".", "/")
+    suffixes = (f"/{module}.py", f"/{module}/__init__.py")
+    matches = [
+        target for target in source_imports
+        if (project_files is None or target in project_files)
+        and ("/" + target.replace("\\", "/")).endswith(suffixes)
+    ]
+    return matches if len(matches) == 1 else []

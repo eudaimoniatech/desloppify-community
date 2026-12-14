@@ -353,3 +353,15 @@ def test_detect_with_bandit_files_keeps_the_original_total_timeout(monkeypatch, 
     assert result.files_scanned == 1
     assert result.status.state == "timeout"
     assert result.status.detail == "total timeout=120s before batch 2/2"
+
+
+def test_windows_batch_limit_counts_quoted_paths_and_options(monkeypatch):
+    monkeypatch.setattr(adapter_mod.sys, "platform", "win32")
+    command = ["python", "-m", "bandit", "--exclude", "a" * 1500]
+    files = [Path(f"long directory/{i}/{'x' * 120}.py") for i in range(240)]
+    batches = adapter_mod._target_batches(files, 250, command)
+    assert len(batches) > 1
+    assert [f for batch in batches for f in batch] == files
+    for batch in batches:
+        line = subprocess.list2cmdline([*command, *map(str, batch)])
+        assert len(line.encode("utf-16-le")) // 2 < 32767

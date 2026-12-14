@@ -175,8 +175,8 @@ class TestCmdScanExecution:
             assert runtime.state_file == Path("/tmp/original-state.json")
 
         assert calls == [
-            ("python", "/tmp/state-python.json"),
-            ("rust", "/tmp/state-rust.json"),
+            ("python", str(Path("/tmp/state-python.json"))),
+            ("rust", str(Path("/tmp/state-rust.json"))),
         ]
         assert plans == [
             Path("/tmp/plan-state-python.json"),
@@ -507,6 +507,12 @@ class TestAuditExcludedDirs:
         (tmp_path / "node_modules").mkdir()
         result = audit_excluded_dirs(("node_modules",), [], tmp_path)
         assert result == []
+
+    def test_nested_cache_and_test_exclusions_are_not_stale(self, tmp_path):
+        excluded = ("service/tests", "service/.venv", "service/.ruff_cache")
+        for directory in excluded:
+            (tmp_path / directory).mkdir(parents=True)
+        assert not audit_excluded_dirs(excluded, [], tmp_path)
 
     def test_nonexistent_dir_skipped(self, tmp_path):
         """If excluded dir does not exist, skip it."""

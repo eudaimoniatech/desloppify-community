@@ -19,6 +19,7 @@ issues are stable across reruns and can be wontfix-tracked by ID.
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import re
@@ -186,6 +187,24 @@ def _line_suppressed_by_ruff_noqa(
     }
 
 
+def _cleanup_operation(filepath: str, line: int) -> str | None:
+    try:
+        tree = ast.parse((get_project_root() / filepath).read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try) or len(node.body) != 1:
+            continue
+        if not any(handler.lineno == line for handler in node.handlers):
+            continue
+        stmt = node.body[0]
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            fn = stmt.value.func
+            if isinstance(fn, ast.Attribute) and fn.attr in {"close", "rollback", "release", "dispose"}:
+                return fn.attr
+    return None
+
+
 def _to_security_entry(
     result: dict,
     zone_map: FileZoneMap | None,
@@ -224,6 +243,9 @@ def _to_security_entry(
     confidence = _SEVERITY_TO_CONFIDENCE.get(raw_severity, "medium")
 
     summary = result.get("issue_text", "")
+    cleanup = _cleanup_operation(filepath, line) if test_id == "B110" else None
+    if cleanup:
+        summary = f"Cleanup failure ignored during {cleanup}(). Check error reporting."
     test_name = result.get("test_name", test_id)
     return {
         "file": rel_path,
@@ -233,6 +255,7 @@ def _to_security_entry(
         "summary": f"[{test_id}] {summary}",
         "detail": {
             "kind": test_id,
+            **({"cleanup_operation": cleanup} if cleanup else {}),
             "severity": raw_severity.lower(),
             "line": line,
             "content": result.get("code", "")[:200],
@@ -241,6 +264,36 @@ def _to_security_entry(
             "source": "bandit",
         },
     }
+
+
+def _bandit_command(exclude_dirs: list[str] | None, skip_tests: list[str] | None) -> list[str]:
+    cmd = [sys.executable, "-m", "bandit", "-r", "-f", "json", "--quiet"]
+    if exclude_dirs:
+        cmd.extend(["--exclude", ",".join(exclude_dirs)])
+    if skip_tests:
+        cmd.extend(["--skip", ",".join(skip_tests)])
+    return cmd
+
+
+def _target_batches(targets: list[Path], batch_size: int, command: list[str]) -> list[list[Path]]:
+    # CreateProcessW counts UTF-16 code units, including quotes, separators and the final NUL.
+    available = 32766 - len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2
+    batches: list[list[Path]] = []
+    batch: list[Path] = []
+    used = 0
+    for target in targets:
+        cost = 0
+        if sys.platform == "win32":
+            cost = 1 + len(subprocess.list2cmdline([str(target)]).encode("utf-16-le")) // 2
+        if batch and (len(batch) == batch_size or used + cost > available):
+            batches.append(batch)
+            batch = []
+            used = 0
+        batch.append(target)
+        used += cost
+    if batch:
+        batches.append(batch)
+    return batches
 
 
 def _run_bandit(
@@ -252,19 +305,7 @@ def _run_bandit(
     require_target_metrics: bool = False,
 ) -> BanditScanResult:
     """Run Bandit for one non-empty set of explicit targets."""
-    cmd = [
-        sys.executable,
-        "-m",
-        "bandit",
-        "-r",
-        "-f",
-        "json",
-        "--quiet",
-    ]
-    if exclude_dirs:
-        cmd.extend(["--exclude", ",".join(exclude_dirs)])
-    if skip_tests:
-        cmd.extend(["--skip", ",".join(skip_tests)])
+    cmd = _bandit_command(exclude_dirs, skip_tests)
     cmd.extend(str(target) for target in targets)
 
     try:
@@ -275,7 +316,11 @@ def _run_bandit(
             cwd=get_project_root(),
             timeout=timeout,
         )  # nosec B603
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if getattr(exc, "winerror", None) == 206:
+            return BanditScanResult(
+                entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=str(exc))
+            )
         logger.debug("bandit: not installed — Python-specific security checks will be skipped")
         return BanditScanResult(
             entries=[],
@@ -437,10 +482,7 @@ def detect_with_bandit_files(
             status=BanditRunStatus(state="ok"),
         )
 
-    batches = [
-        targets[index : index + batch_size]
-        for index in range(0, len(targets), batch_size)
-    ]
+    batches = _target_batches(targets, batch_size, _bandit_command(exclude_dirs, skip_tests))
     deadline = time.monotonic() + timeout
     entries_by_name: dict[str, dict] = {}
     files_scanned = 0

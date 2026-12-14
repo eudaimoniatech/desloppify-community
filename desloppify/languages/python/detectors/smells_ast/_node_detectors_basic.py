@@ -86,6 +86,10 @@ def _detect_dead_functions(
         if isinstance(second, ast.Pass):
             desc = "docstring + pass"
         elif _is_return_none(second):
+            if (node.name in {"close", "flush", "dispose", "release"}
+                    and node.args.args and node.args.args[0].arg == "self"
+                    and isinstance(second, ast.Return) and second.value is None):
+                return []
             if _is_explicit_return_none(second) and (
                 filepath,
                 node.name,

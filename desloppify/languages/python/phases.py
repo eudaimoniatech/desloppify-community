@@ -99,6 +99,8 @@ PY_ENTRY_PATTERNS = [
     "/migrations/",
     "settings.py",
     "config.py",
+    "gunicorn_conf.py",
+    "gunicorn.conf.py",
     "wsgi.py",
     "asgi.py",
     "cli.py",  # CLI entry points (loaded via framework/importlib)

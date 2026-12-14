@@ -38,7 +38,6 @@ from .shared_phases_helpers import (
     _find_external_test_files,
     _log_phase_summary,
     _record_detector_coverage,
-    _coverage_to_dict,
 )
 
 logger = logging.getLogger(__name__)
@@ -296,6 +295,8 @@ def _load_cached_security_result(
     fingerprint: str,
 ) -> LangSecurityResult | None:
     """Load cached language-specific security result when unchanged."""
+    if cache.get("coverage"):
+        return None
     if cache.get("version") != _DETECTOR_CACHE_VERSION:
         return None
     if cache.get("fingerprint") != fingerprint:
@@ -585,7 +586,10 @@ def phase_security(
         include_zone=True,
         zone_map=zone_map,
     )
-    _log_phase_summary("security", results, potential, "files scanned")
+    if lang_result.coverage is not None:
+        log(f"         security: incomplete ({len(results)} findings). {lang_result.coverage.summary}")
+    else:
+        _log_phase_summary("security", results, potential, "files scanned")
 
     if "security" not in lang.detector_coverage:
         lang.detector_coverage["security"] = {
